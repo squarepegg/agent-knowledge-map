@@ -147,3 +147,21 @@ mutants:
 - id: skip-summary
   old: 'print(f"{example}: with brain {s[''with_brain'']}/{s[''n'']}" + ("" if skip else'
   new: 'print(f"{example}: with brain {s[''with_brain'']}/{s[''n'']}" + ("" if False else'
+- id: pf-ab-example-exists
+  old: 'if not os.path.isdir(exdir):'
+  new: 'if False:'
+- id: pf-ab-lists-examples
+  old: "{', '.join(init_brain.examples_available(ROOT))}"
+  new: "{''}"
+- id: pf-ab-checks-items
+  old: 'problems += p or agentic_eval.check_items(its, only)'
+  new: 'problems += p'
+- id: pf-ab-style-exists
+  old: 'if opt("--style") and not os.path.isfile(opt("--style")):'
+  new: 'if False:'
+- id: pf-ab-checks-command
+  old: 'problems += [p for p in [agentic_eval.command_problem(cmd)] if p]'
+  new: 'pass'
+- id: pf-ab-stops
+  old: 'agentic_eval.preflight(problems)'
+  new: 'pass'

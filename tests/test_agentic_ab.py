@@ -98,6 +98,95 @@ class Questions(unittest.TestCase):
                 self.assertFalse(all(str(alt).lower() in it["q"].lower() for alt in it["expect"][0]), f"{ex}/{it['id']}: the question contains its own answer")
 
 
+class Preflight(unittest.TestCase):
+    """Setup problems are reported all at once, before any model call is spent. Offline presence checks only: they cannot know the account can serve the model."""
+    def tmp(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d); return d
+
+    def test_a_missing_command_is_a_problem_naming_the_remedy(self):
+        for none in (None, "", "   "): self.assertIn("AGENTIC_CMD", ae.command_problem(none))
+        p = ae.command_problem("definitely-not-a-binary-xyz -p {prompt}"); self.assertIn("definitely-not-a-binary-xyz", p); self.assertIn("not found", p)
+
+    def test_a_findable_command_is_fine_and_env_prefixes_are_skipped(self):
+        self.assertEqual(ae.command_problem("echo hi"), ""); self.assertEqual(ae.command_problem("A=1 B=2 echo hi"), "")
+        self.assertIn("nope-xyz", ae.command_problem("A=1 nope-xyz")); self.assertNotEqual(ae.command_problem("A=1"), "")
+        self.assertEqual(ae.command_problem(f"{sys.executable} -c pass"), "")
+
+    def test_paths_must_exist_and_be_executable(self):
+        d = self.tmp(); sh = os.path.join(d, "run.sh"); open(sh, "w").write("#!/bin/sh\n"); plain = os.path.join(d, "plain.txt"); open(plain, "w").write("x")
+        self.assertIn("not found", ae.command_problem(sh)); os.chmod(sh, 0o755); self.assertEqual(ae.command_problem(sh), "")
+        self.assertNotEqual(ae.command_problem(plain), ""); self.assertNotEqual(ae.command_problem(os.path.join(d, "gone")), "")
+        self.assertEqual(ae.command_problem("./run.sh", cwd=d), ""); self.assertNotEqual(ae.command_problem("./run.sh", cwd=self.tmp()), "")
+
+    def test_path_is_taken_from_the_given_environment(self):
+        d = self.tmp(); tool = os.path.join(d, "mytool-xyz"); open(tool, "w").write("#!/bin/sh\n"); os.chmod(tool, 0o755)
+        self.assertNotEqual(ae.command_problem("mytool-xyz"), ""); self.assertEqual(ae.command_problem("mytool-xyz", env={"PATH": d}), "")
+
+    def test_what_the_shell_will_expand_or_group_is_left_to_the_shell(self):
+        for cmd in ("cd /tmp && echo hi", "(echo hi)", "$HOME/bin/x -p", "~/bin/x", "{ echo hi; }", "'unterminated", "exec echo hi", "$(which claude) -p {prompt}"):
+            self.assertEqual(ae.command_problem(cmd), "", cmd)
+
+    def test_the_default_ab_command_is_checked_on_claude(self):
+        d = self.tmp()
+        self.assertIn("claude", ae.command_problem(ab.DEFAULT_CMD, env={"PATH": d}))
+        c = os.path.join(d, "claude"); open(c, "w").write("#!/bin/sh\n"); os.chmod(c, 0o755); self.assertEqual(ae.command_problem(ab.DEFAULT_CMD, env={"PATH": d}), "")
+
+    def test_check_items(self):
+        ok = [{"id": "a", "q": "x"}, {"id": "b", "q": "y"}]
+        self.assertEqual(ae.check_items(ok), []); self.assertEqual(ae.check_items(ok, only=["a"]), [])
+        self.assertTrue(any("no questions" in p for p in ae.check_items([]))); self.assertTrue(any("no questions" in p for p in ae.check_items(None)))
+        self.assertTrue(any("list" in p for p in ae.check_items({"id": "a"})))
+        for bad in ({"q": "x"}, {"id": "a"}, "text", {"id": "", "q": "x"}):
+            self.assertTrue(any("#2" in p for p in ae.check_items([ok[0], bad])), repr(bad))
+        self.assertTrue(any("duplicate" in p and "a" in p for p in ae.check_items([ok[0], {"id": "a", "q": "z"}])))
+        mixed = ae.check_items([{"id": 1, "q": "x"}, {"id": 1, "q": "x"}, {"id": "a", "q": "x"}, {"id": "a", "q": "y"}]); self.assertEqual(len(mixed), 1); self.assertIn("1, a", mixed[0])
+        self.assertEqual(ae.check_items([ok[0], {"id": "a", "q": "z"}, {"id": "a", "q": "w"}])[0].count("a"), ae.check_items([ok[0], {"id": "a", "q": "z"}])[0].count("a"), "an id repeated three times is listed once")
+        p = ae.check_items(ok, only=["a", "typo-id"]); self.assertEqual(len(p), 1); self.assertIn("typo-id", p[0]); self.assertIn("known", p[0]); self.assertNotIn("'a'", p[0].split("known")[0])
+
+    def test_load_items(self):
+        d = self.tmp(); good = os.path.join(d, "q.yaml"); open(good, "w").write("- {id: a, q: x}\n"); bad = os.path.join(d, "b.yaml"); open(bad, "w").write("- {id: a\n")
+        self.assertEqual(ae.load_items(good), ([{"id": "a", "q": "x"}], []))
+        items, p = ae.load_items(os.path.join(d, "gone.yaml")); self.assertEqual(items, []); self.assertIn("not found", p[0]); self.assertIn("gone.yaml", p[0])
+        items, p = ae.load_items(bad); self.assertEqual(items, []); self.assertIn("b.yaml", p[0])
+        empty = os.path.join(d, "e.yaml"); open(empty, "w").write(""); self.assertEqual(ae.load_items(empty), ([], []))
+
+    def test_preflight_lists_every_problem_and_is_silent_when_there_are_none(self):
+        ae.preflight([])
+        with self.assertRaises(SystemExit) as cm: ae.preflight(["first problem", "second problem"])
+        m = str(cm.exception); self.assertIn("nothing has run yet", m); self.assertIn("first problem", m); self.assertIn("second problem", m)
+
+    def test_agentic_eval_refuses_before_asking_anything_and_reports_both_problems(self):
+        d = self.tmp(); marker = os.path.join(d, "ran"); set_env(self, AGENTIC_YAML=os.path.join(d, "gone.yaml"), AGENTIC_CMD="nope-xyz {prompt}")
+        with self.assertRaises(SystemExit) as cm: ae.main(["x"])
+        m = str(cm.exception); self.assertIn("gone.yaml", m); self.assertIn("nope-xyz", m); self.assertFalse(os.path.exists(marker))
+        self.assertNotIn("no questions", m, "a file that could not be read is not also reported as empty")
+        set_env(self, AGENTIC_CMD=f"touch {marker}")
+        with self.assertRaises(SystemExit) as cm: ae.main(["x"])
+        self.assertIn("gone.yaml", str(cm.exception)); self.assertNotIn("not found: touch", str(cm.exception)); self.assertFalse(os.path.exists(marker), "no question was asked")
+
+    def test_agentic_eval_rejects_an_unknown_only_id_instead_of_scoring_nothing(self):
+        d = self.tmp(); q = os.path.join(d, "q.yaml"); open(q, "w").write('- {id: a, q: x, expect: [["yes"]]}\n'); set_env(self, AGENTIC_YAML=q, AGENTIC_CMD="echo yes")
+        with self.assertRaises(SystemExit) as cm: ae.main(["x", "typo-id"])
+        self.assertIn("typo-id", str(cm.exception))
+
+    def test_agentic_eval_still_runs_a_valid_setup(self):
+        d = self.tmp(); q = os.path.join(d, "q.yaml"); open(q, "w").write('- {id: a, q: x, expect: [["yes"]]}\n'); set_env(self, AGENTIC_YAML=q, AGENTIC_CMD="echo yes")
+        old = ae.B; ae.B = d; self.addCleanup(setattr, ae, "B", old)
+        with contextlib.redirect_stdout(io.StringIO()) as o: rc = ae.main(["x"])
+        self.assertEqual(rc, 0); self.assertIn("PASS a", o.getvalue())
+
+    def test_ab_refuses_before_building_a_brain_and_reports_every_problem(self):
+        before = set(glob.glob(os.path.join(tempfile.gettempdir(), "agentic-ab-*")))
+        with self.assertRaises(SystemExit) as cm: ab.main(["x", "no-such-example", "--cmd", "nope-xyz {prompt}", "--style", "/nonexistent/style.md"])
+        m = str(cm.exception); self.assertIn("no-such-example", m); self.assertIn("web-app", m, "lists the available examples"); self.assertIn("nope-xyz", m); self.assertIn("style.md", m)
+        self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(), "agentic-ab-*"))) - before, set(), "nothing was built")
+
+    def test_ab_rejects_a_mistyped_only_id_before_spending_anything(self):
+        d = self.tmp(); marker = os.path.join(d, "ran")
+        with self.assertRaises(SystemExit) as cm: ab.main(["x", "web-app", "--cmd", f"touch {marker} # {{prompt}}", "--only", "canary", "typo-id"])
+        self.assertIn("typo-id", str(cm.exception)); self.assertFalse(os.path.exists(marker))
+
+
 class EndToEnd(unittest.TestCase):
     def run_main(self, *extra):
         decoy = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, decoy); set_env(self, BRAIN_DIR=decoy, BRAIN_REPOS_ROOT=decoy)    # an inherited brain must not leak into either run
