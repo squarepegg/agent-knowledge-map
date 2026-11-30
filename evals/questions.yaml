@@ -136,3 +136,9 @@
   run: {cmd: [python3, scripts/guard_hook.py, replay, --root, /work/projects, tests/fixtures/guard/session.jsonl]}
   expect: ["4 calls in 1 sessions", "allow 1  ask 2  deny 1", "destructive 1", "outside_workdir 1", "secrets 1"]
   tier: must
+- id: hooks-file-wellformed
+  q: Are the shipped plugin hooks well formed (a malformed hooks file never fires and never errors)?
+  run: {cmd: [python3, scripts/hooks_check.py, hooks/hooks.json]}
+  expect: ["ok    hooks/hooks.json"]
+  needs: [hooks/hooks.json]
+  tier: must
