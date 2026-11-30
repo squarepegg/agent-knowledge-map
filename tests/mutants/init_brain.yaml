@@ -38,8 +38,59 @@ mutants:
   old: '"Stop": f"{py}/capture_hook.py stop"'
   new: '"Stop": f"{py}/capture_hook.py prompt"'
 - id: settings-write
-  old: 'if acts and any(a.startswith("hook") for a in acts): json.dump'
-  new: 'if False: json.dump'
+  old: 'if acts and any(a.startswith("hook") for a in acts): write_json_atomic'
+  new: 'if False: write_json_atomic'
+- id: settings-missing-ok
+  old: 'except FileNotFoundError: return {}'
+  new: 'except FileNotFoundError: pass'
+- id: settings-bad-json-refused
+  old: 'except (OSError, ValueError) as e: _refuse(sp, f"cannot use it ({e})")'
+  new: 'except (OSError, ValueError) as e: return {}'
+- id: settings-oserror-caught
+  old: 'except (OSError, ValueError) as e:'
+  new: 'except (ValueError,) as e:'
+- id: settings-valueerror-caught
+  old: 'except (OSError, ValueError) as e:'
+  new: 'except (OSError,) as e:'
+- id: settings-object-required
+  old: 'if not isinstance(settings, dict): _refuse'
+  new: 'if False: _refuse'
+- id: settings-hooks-object
+  old: 'if not isinstance(hooks, dict): _refuse'
+  new: 'if False: _refuse'
+- id: settings-event-list
+  old: 'if not isinstance(groups, list): _refuse'
+  new: 'if False: _refuse'
+- id: settings-entry-object
+  old: 'if not isinstance(g, dict) or not isinstance(g.get("hooks", []), list)'
+  new: 'if not isinstance(g.get("hooks", []), list)'
+- id: settings-entry-hooks-list
+  old: 'or not isinstance(g.get("hooks", []), list) or not all('
+  new: 'or not all('
+- id: settings-hook-object
+  old: ' or not all(isinstance(h, dict) for h in g.get("hooks", [])): _refuse'
+  new: ': _refuse'
+- id: settings-refusal-says-nothing-changed
+  old: 'nothing was changed.'
+  new: 'done.'
+- id: settings-refusal-names-the-file
+  old: 'raise SystemExit(f"{sp}: {why};'
+  new: 'raise SystemExit(f"settings: {why};'
+- id: settings-loaded-before-any-write
+  old: 'cdir = os.path.join(home, ".claude"); sp = os.path.join(cdir, "settings.json")'
+  new: 'cdir = os.path.join(home, ".claude"); sp = os.path.join(cdir, "settings.json"); os.makedirs(os.path.join(cdir, "skills"), exist_ok=True)'
+- id: atomic-temp-file
+  old: 'tmp = path + ".tmp"'
+  new: 'tmp = path'
+- id: atomic-cleanup
+  old: 'if os.path.exists(tmp): os.remove(tmp)'
+  new: 'pass'
+- id: atomic-replace
+  old: 'os.replace(tmp, path)'
+  new: 'pass'
+- id: atomic-indent
+  old: 'json.dump(data, fh, indent=2)'
+  new: 'json.dump(data, fh)'
 - id: examples-flag
   old: 'if "--no-examples" in argv:'
   new: 'if True:'
