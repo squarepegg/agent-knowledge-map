@@ -1,13 +1,163 @@
 name: maintain
+# Nightly upkeep, closed into a loop. Every write below goes through a pull request or an issue; nothing pushes to the default branch.
+#   maintain         run scripts/maintain.py; keep the status as an artifact; open/update one `maintain-failed` issue while any step fails, close it when green
+#   raise-baseline   green run + better scores -> a PR that raises evals/baseline.json (ci.yml refuses any PR that lowers it)
+#   propose          red run on a content-fixable step -> an agent edits facts/skills only, the gates re-run, a PR is opened for a human to merge
+# Needs: Settings > Actions > "Allow GitHub Actions to create and approve pull requests". `propose` also needs secret CLAUDE_CODE_OAUTH_TOKEN and
+# repo variable MAINTAIN_PROPOSE=true (or a manual run with propose=true); without them it skips. PRs opened with GITHUB_TOKEN do not start
+# pull_request workflows, so both PR jobs dispatch ci.yml on the new branch themselves.
 on:
   schedule: [{ cron: "17 3 * * *" }]
   workflow_dispatch:
+    inputs:
+      propose: { description: "run the proposer even if no content-fixable step failed", type: boolean, default: false }
+permissions:
+  contents: read
+concurrency: { group: maintain, cancel-in-progress: false }
 jobs:
   maintain:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions: { contents: read, issues: write }
+    outputs:
+      failed: ${{ steps.status.outputs.failed }}
+      fixable: ${{ steps.status.outputs.fixable }}
+    env: { GH_TOKEN: "${{ github.token }}", RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install pyyaml
-      - run: python scripts/maintain.py
+      - id: run
+        run: python scripts/maintain.py
+        continue-on-error: true   # the verdict is read from status/maintenance.json below; the job still ends red when a step failed
+      - id: status
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          fixable_steps = {"primer", "lint", "evals", "recall", "ratchet", "freshness"}   # the steps a facts/skills edit can fix; scripts, tests and mutants need a human
+          try: failed = json.load(open("status/maintenance.json"))["failed"]
+          except Exception: failed = ["maintain.py-crashed"]
+          print("failed=" + " ".join(failed)); print("fixable=" + " ".join(f for f in failed if f in fixable_steps))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: maintain-status, path: status/maintenance.json, retention-days: 30, if-no-files-found: ignore }
+      - name: Open or update the failure issue
+        if: steps.status.outputs.failed != ''
+        run: |
+          gh label create maintain-failed --color d73a4a --description "nightly maintain run failed" 2>/dev/null || true
+          if [ -f status/maintenance.json ]; then
+            body=$(jq -r --arg url "$RUN_URL" '"Failed: " + (.failed | join(", ")) + "\n\nRun: " + $url + "\n\n" + ([(.tails // {}) | to_entries[] | "### " + .key + "\n```\n" + .value + "\n```"] | join("\n\n"))' status/maintenance.json | head -c 60000)
+          else body="maintain.py crashed before writing a status file. Run: $RUN_URL"; fi
+          num=$(gh issue list --label maintain-failed --state open --json number --jq '.[0].number // empty')
+          if [ -n "$num" ]; then gh issue comment "$num" --body "$body"
+          else gh issue create --label maintain-failed --title "maintain: ${{ steps.status.outputs.failed }} failing" --body "$body"; fi
+      - name: Close the failure issue when green
+        if: steps.status.outputs.failed == ''
+        run: |
+          for n in $(gh issue list --label maintain-failed --state open --json number --jq '.[].number'); do gh issue close "$n" --comment "green again: $RUN_URL"; done
+      - name: Fail the job when a step failed
+        if: steps.status.outputs.failed != ''
+        run: exit 1
+
+  raise-baseline:
+    needs: maintain
+    if: needs.maintain.outputs.failed == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: write, pull-requests: write, actions: write }
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pyyaml
+      - name: Raise the baseline (refuses to lower it)
+        run: BRAIN_DIR=$PWD python scripts/ratchet.py --update
+      - name: Open the PR when the baseline moved
+        run: |
+          if git diff --quiet -- evals/baseline.json && [ -z "$(git ls-files -o --exclude-standard -- evals/baseline.json)" ]; then echo "baseline unchanged"; exit 0; fi
+          branch=bot/ratchet-baseline
+          git config user.name "maintain-bot"; git config user.email "maintain-bot@users.noreply.github.com"
+          git checkout -q -B "$branch"; git add evals/baseline.json; git commit -qm "ratchet: raise evals/baseline.json"
+          git push -q --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" ]; then
+            gh pr create --head "$branch" --base "${{ github.event.repository.default_branch }}" --title "ratchet: raise evals/baseline.json" \
+              --body "Nightly scores beat the committed baseline (\`scripts/ratchet.py --update\`; counts only ever go up). Review the numbers, then merge: after that no PR can score lower. Run: $RUN_URL"
+          fi
+          gh workflow run ci.yml --ref "$branch"
+        env: { RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" }
+
+  propose:
+    needs: maintain
+    if: ${{ always() && ((needs.maintain.outputs.fixable != '' && vars.MAINTAIN_PROPOSE == 'true') || inputs.propose) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: write, pull-requests: write, issues: write, actions: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HAS_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+      FIXABLE: ${{ needs.maintain.outputs.fixable }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Enabled?
+        id: cfg
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then echo "::notice::set secret CLAUDE_CODE_OAUTH_TOKEN to enable the proposer"; echo "go=no" >> "$GITHUB_OUTPUT"
+          elif [ -n "$(gh pr list --label agent-proposed --state open --json number --jq '.[0].number // empty' -R "$GITHUB_REPOSITORY")" ]; then
+            echo "::notice::an agent-proposed PR is still open; not stacking another"; echo "go=no" >> "$GITHUB_OUTPUT"
+          else echo "go=yes" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.cfg.outputs.go == 'yes'
+        with: { ref: "${{ github.event.repository.default_branch }}" }
+      - uses: actions/setup-python@v5
+        if: steps.cfg.outputs.go == 'yes'
+        with: { python-version: "3.12" }
+      - if: steps.cfg.outputs.go == 'yes'
+        run: pip install pyyaml
+      - uses: actions/download-artifact@v4
+        if: steps.cfg.outputs.go == 'yes'
+        with: { name: maintain-status, path: status }
+        continue-on-error: true
+      - name: Agent edits content (never git, never graders)
+        if: steps.cfg.outputs.go == 'yes'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          claude_args: --max-turns 25 --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python3 scripts/*)"
+          prompt: |
+            The nightly maintenance run of this repo failed. Failed steps that content can fix: ${{ needs.maintain.outputs.fixable || '(none; manual run - read status/maintenance.json and the failing commands in maintenance.yaml)' }}.
+            Read status/maintenance.json (failed steps and the tail of their output) and maintenance.yaml (the command each step runs).
+            Fix the cause ONLY by editing files under facts/, skills/, workstreams/, decisions/, glossary.yaml or capabilities.yaml.
+            Hard rules: never edit evals/, scripts/, tests/, .github/, maintenance.yaml or evals/baseline.json; never weaken or delete a check or a question; never run git;
+            never invent facts: if a fact cannot be verified from the repo, mark it unverified (see skills/brain/SKILL.md) instead of rewording it to pass.
+            Re-run the failing step's command to confirm the fix, then run `python3 scripts/ratchet.py --check`.
+            If the failure cannot be fixed within the allowed paths, change nothing.
+            Finish by writing status/proposal.md: what failed, what you changed and why, what you could not fix (it becomes the PR description).
+      - name: Only allowed paths changed?
+        id: guard
+        if: steps.cfg.outputs.go == 'yes'
+        run: |
+          changed=$( { git ls-files -m; git ls-files -o --exclude-standard; } | sort -u | grep -vE '^(status|metrics)/' || true)
+          if [ -z "$changed" ]; then echo "agent changed nothing"; echo "changed=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          bad=$(echo "$changed" | grep -vE '^(facts|skills|workstreams|decisions)/|^(glossary|capabilities)\.yaml$' || true)
+          if [ -n "$bad" ]; then echo "::error::the agent touched paths outside the allowlist:"; echo "$bad"; exit 1; fi
+          echo "$changed"; echo "changed=yes" >> "$GITHUB_OUTPUT"
+      - name: Gates on the proposed content (lint, evals, recall, ratchet, plus the steps that failed)
+        if: steps.guard.outputs.changed == 'yes'
+        run: python scripts/maintain.py --only lint evals recall ratchet $FIXABLE
+      - name: Open the PR
+        if: steps.guard.outputs.changed == 'yes'
+        run: |
+          branch="agent/maintain-${GITHUB_RUN_ID}"
+          git config user.name "maintain-bot"; git config user.email "maintain-bot@users.noreply.github.com"
+          git checkout -q -b "$branch"
+          git add -A -- $(for p in facts skills workstreams decisions glossary.yaml capabilities.yaml; do [ -e "$p" ] && echo "$p"; done)
+          git commit -qm "maintain: agent fix for ${FIXABLE:-manual run}"
+          git push -q origin "$branch"
+          gh label create agent-proposed --color 5319e7 --description "opened by the maintain agent; a human merges" 2>/dev/null || true
+          { cat status/proposal.md 2>/dev/null || echo "(the agent wrote no status/proposal.md)"; printf '\n\n---\nFailed steps: %s\nRun: %s\nGates already green on this branch: lint, evals, recall, ratchet. Not auto-merged.\n' "${FIXABLE:-none}" "$RUN_URL"; } > "$RUNNER_TEMP/body.md"
+          gh pr create --head "$branch" --base "${{ github.event.repository.default_branch }}" --label agent-proposed --title "maintain: agent fix for ${FIXABLE:-manual run}" --body-file "$RUNNER_TEMP/body.md"
+          gh workflow run ci.yml --ref "$branch"

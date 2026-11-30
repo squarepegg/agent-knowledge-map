@@ -109,6 +109,16 @@ class Maintain(unittest.TestCase):
         doc = maintain.write_status(r, d); self.assertEqual(doc["failed"], ["b", "e", "slow"])
         self.assertEqual(json.load(open(f"{d}/status/maintenance.json"))["steps"]["a"], "ok")
 
+    def test_failed_steps_keep_the_tail_of_their_output(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d); tails = {}
+        steps = [{"name": "ok", "cmd": ["true"]}, {"name": "noisy", "cmd": [sys.executable, "-c", "import sys; [print(i) for i in range(100)]; print('boom', file=sys.stderr); sys.exit(1)"]},
+                 {"name": "missing", "cmd": ["no-such-bin-xyz"]}]
+        maintain.run_steps(steps, 2, cwd=d, tails=tails)
+        self.assertEqual(sorted(tails), ["missing", "noisy"])                                  # only failed steps
+        self.assertEqual(len(tails["noisy"].splitlines()), 40); self.assertTrue(tails["noisy"].endswith("boom")); self.assertIn("FileNotFoundError", tails["missing"])
+        doc = maintain.write_status({"noisy": "failed"}, d, tails=tails); self.assertEqual(json.load(open(f"{d}/status/maintenance.json"))["tails"], doc["tails"])
+        self.assertNotIn("tails", maintain.write_status({"ok": "ok"}, d))
+
     def test_commit_only_when_changed(self):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
         g = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, capture_output=True, text=True)  # noqa: E731
