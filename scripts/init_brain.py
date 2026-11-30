@@ -77,8 +77,37 @@ def apply_example(brain, name, force=False, today=None):
         if n: acts.append(f"appended {n} {label}")
     return acts
 
+def _refuse(sp, why):
+    raise SystemExit(f"{sp}: {why}; nothing was changed. Fix or move the file aside, then re-run.")
+
+def load_settings(sp):
+    """Parsed Claude Code settings.json, {} when it does not exist. Anything else we cannot safely merge into (unreadable, not JSON, not an object, a hooks block of the wrong shape) raises SystemExit
+    before the caller writes anything: replacing such a file with our own hooks would silently destroy the user's other settings."""
+    try:
+        with open(sp) as fh: settings = json.load(fh)
+    except FileNotFoundError: return {}
+    except (OSError, ValueError) as e: _refuse(sp, f"cannot use it ({e})")
+    if not isinstance(settings, dict): _refuse(sp, "the top level is not a JSON object")
+    hooks = settings.get("hooks", {})
+    if not isinstance(hooks, dict): _refuse(sp, "`hooks` is not an object")
+    for event, groups in hooks.items():
+        if not isinstance(groups, list): _refuse(sp, f"`hooks.{event}` is not a list")
+        for g in groups:
+            if not isinstance(g, dict) or not isinstance(g.get("hooks", []), list) or not all(isinstance(h, dict) for h in g.get("hooks", [])): _refuse(sp, f"`hooks.{event}` has an entry of the wrong shape")
+    return settings
+
+def write_json_atomic(path, data):
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w") as fh: json.dump(data, fh, indent=2)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+
 def wire_claude(brain, home):
-    cdir = os.path.join(home, ".claude"); os.makedirs(os.path.join(cdir, "skills"), exist_ok=True); acts = []
+    cdir = os.path.join(home, ".claude"); sp = os.path.join(cdir, "settings.json")
+    settings = load_settings(sp)   # first: a refusal must leave ~/.claude exactly as it was
+    os.makedirs(os.path.join(cdir, "skills"), exist_ok=True); acts = []
     md = os.path.join(cdir, "CLAUDE.md"); line = f"@{os.path.join(brain, 'PRIMER.md')}"
     cur = open(md).read() if os.path.exists(md) else ""
     if line not in cur.splitlines():
@@ -87,9 +116,6 @@ def wire_claude(brain, home):
     for name in sorted(os.listdir(sk)) if os.path.isdir(sk) else []:
         src, dst = os.path.join(sk, name), os.path.join(cdir, "skills", name)
         if os.path.isdir(src) and not os.path.lexists(dst): os.symlink(src, dst); acts.append(f"linked skill {name}")
-    sp = os.path.join(cdir, "settings.json")
-    try: settings = json.load(open(sp))
-    except Exception: settings = {}
     py = "python3 " + os.path.join(brain, "scripts")
     wanted = {"SessionStart": f"{py}/session_start.py", "Stop": f"{py}/capture_hook.py stop", "UserPromptSubmit": f"{py}/capture_hook.py prompt"}
     hooks = settings.setdefault("hooks", {})
@@ -97,7 +123,7 @@ def wire_claude(brain, home):
         groups = hooks.setdefault(event, [])
         if not any(h.get("command") == cmd for g in groups for h in g.get("hooks", [])):
             groups.append({"hooks": [{"type": "command", "command": cmd}]}); acts.append(f"hook {event}")
-    if acts and any(a.startswith("hook") for a in acts): json.dump(settings, open(sp, "w"), indent=2)
+    if acts and any(a.startswith("hook") for a in acts): write_json_atomic(sp, settings)
     return acts
 
 def main(argv):
