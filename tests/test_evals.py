@@ -31,6 +31,60 @@ class EvalRun(unittest.TestCase):
         rc, out = go([{"id": "a", "q": "?", "run": {"search": "widget"}, "expect": ["zeta"], "needs": ["facts/x.md", "facts/gone.md"]}]); self.assertIn("SKIP", out)  # ALL needs must exist   # bad entry is a failure, not a pass
 
 
+class DuplicateIds(unittest.TestCase):
+    """A question id is how a pass is counted and tracked, so a repeated id can hide a lost question behind its twin: the file must be refused."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d); self.marker = os.path.join(self.d, "ran")
+        eval_run.B = self.d
+
+    def write(self, qs):
+        p = os.path.join(self.d, "q.yaml"); open(p, "w").write(json.dumps(qs)); return p
+
+    def q(self, id_, **kw): return {"id": id_, "q": "?", "run": {"cmd": ["touch", self.marker]}, "expect": [], **kw}
+
+    def test_unique_ids_have_no_duplicates(self):
+        self.assertEqual(eval_run.duplicate_ids([{"id": "a"}, {"id": "b"}, {"id": "A"}]), [])   # ids are case-sensitive
+        self.assertEqual(eval_run.duplicate_ids([]), [])
+
+    def test_each_repeated_id_is_listed_once_sorted(self):
+        qs = [{"id": c} for c in "zyxwvutsrqponm"] * 2 + [{"id": "once"}]
+        self.assertEqual(eval_run.duplicate_ids(qs), sorted("zyxwvutsrqponm"))
+        self.assertEqual(eval_run.duplicate_ids([{"id": "z"}, {"id": "z"}, {"id": "z"}]), ["z"])
+
+    def test_ids_of_mixed_types_do_not_break_the_check(self):
+        self.assertEqual(eval_run.duplicate_ids([{"id": 1}, {"id": 1}, {"id": "a"}, {"id": "a"}]), [1, "a"])
+
+    def test_entries_without_an_id_are_not_duplicates_of_each_other(self):
+        self.assertEqual(eval_run.duplicate_ids([{"q": "x"}, {"q": "y"}, {"id": None}, {"id": None}]), [])
+
+    def test_run_refuses_a_file_with_duplicate_ids_before_running_anything(self):
+        p = self.write([self.q("dup-one"), self.q("ok-two"), self.q("dup-one")])
+        with self.assertRaises(SystemExit) as cm: eval_run.run(p)
+        msg = str(cm.exception)
+        self.assertIn(p, msg); self.assertIn("duplicate", msg); self.assertIn("dup-one", msg); self.assertNotIn("ok-two", msg)
+        self.assertFalse(os.path.exists(self.marker), "no question was run")
+
+    def test_a_duplicate_hidden_behind_needs_is_still_refused(self):
+        p = self.write([self.q("a", needs=["facts/gone.md"]), self.q("a")])
+        with self.assertRaises(SystemExit): eval_run.run(p)
+
+    def test_main_exits_nonzero_instead_of_passing_the_duplicates(self):
+        p = self.write([self.q("a"), self.q("a")])
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as cm: eval_run.main(["x", p])
+        self.assertNotIn(cm.exception.code, (0, None))
+
+    def test_a_unique_file_still_runs(self):
+        p = self.write([self.q("a"), self.q("b")])
+        with contextlib.redirect_stdout(io.StringIO()): rc = eval_run.main(["x", p])
+        self.assertEqual(rc, 0); self.assertTrue(os.path.exists(self.marker))
+
+    def test_every_shipped_question_file_has_unique_ids(self):
+        import glob, yaml
+        files = [os.path.join(ROOT, "evals", "questions.yaml")] + sorted(glob.glob(os.path.join(ROOT, "examples", "*", "evals", "questions.yaml")))
+        for f in files:
+            self.assertEqual(eval_run.duplicate_ids(yaml.safe_load(open(f)) or []), [], f)
+
+
 class Agentic(unittest.TestCase):
     def test_grade(self):
         it = {"expect": [["gitops", "argo"], ["pr"]], "forbid": ["kubectl apply"], "max_words": 5}
