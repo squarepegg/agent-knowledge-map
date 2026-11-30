@@ -59,6 +59,13 @@ def main(argv):
     example = argv[1]; opt = lambda k: argv[argv.index(k) + 1] if k in argv else None  # noqa: E731
     only = argv[argv.index("--only") + 1:] if "--only" in argv else []; only = [o for o in only if not o.startswith("--")] if only else []
     cmd = opt("--cmd") or os.environ.get("AGENTIC_AB_CMD") or DEFAULT_CMD
+    problems = []; exdir = os.path.join(ROOT, "examples", example)   # every setup problem at once, before a brain is built or a model is asked
+    if not os.path.isdir(exdir): problems.append(f"unknown example {example!r}; available: {', '.join(init_brain.examples_available(ROOT))}")
+    else:
+        its, p = agentic_eval.load_items(os.path.join(exdir, "evals", "agentic.yaml")); problems += p or agentic_eval.check_items(its, only)
+    if opt("--style") and not os.path.isfile(opt("--style")): problems.append(f"--style file not found: {opt('--style')}")
+    problems += [p for p in [agentic_eval.command_problem(cmd)] if p]
+    agentic_eval.preflight(problems)
     brain = build_brain(example, style=opt("--style")); empty = tempfile.mkdtemp(prefix="agentic-ab-empty-"); nopr = os.path.join(empty, "empty-primer.md"); open(nopr, "w").close()
     items = yaml.safe_load(open(os.path.join(brain, "examples", example, "evals", "agentic.yaml"))) or []
     items = [i for i in items if not only or i["id"] in only]
