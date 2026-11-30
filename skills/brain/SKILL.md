@@ -26,7 +26,7 @@ A git-versioned, plain-text knowledge base that persists across agent sessions a
 2. If a workstream matches the repo/branch/task, read its `STATE.md` fully before working. New work → `brain.py ws new <slug>`.
 3. `brain.py search <keywords>` before rediscovering commands, endpoints, gotchas, terms.
 4. At milestones and session end update `STATE.md`: `status`, `updated`, `next`, `## Progress`. No `HANDOFF-*.md` files.
-5. `brain.py note <kind> "<title>" "<body>"` for each durable learning as it happens: one concise item with the fix/command.
+5. `brain.py note <kind> "<title>" "<body>"` for each durable learning as it happens: one concise item with the fix/command. Gotcha/fact/correction bodies need cue (when it applies), lesson (fix/command) and evidence (observed check output, diff, quote; not "seemed to help"), else leave it in STATE.md Open questions (`docs/lesson-gate.md`).
 6. Check a capability's `requires:` (vpn, auth, tool) before relying on it; say so if missing.
 
 ### STATE.md
@@ -53,6 +53,7 @@ Starting from an example (`init --example web-app`, see `examples/README.md`) gi
 3. Dedupe with `brain.py search`; merge into the existing entry and bump `verified_at` rather than appending duplicates.
 4. Verify cheaply before saving (run the command, grep the anchor). Model-dependent: `evaluated_on:`. Unverified → `verified: false`, `recorded_at`, `confidence: low`.
    After observing the evidence, `brain.py fact verify <slug> --source "<provenance>"` records verification date and provenance together, preserving the claim. It attests your observation; it does not establish truth.
+   Lesson gate: no evidence → stays `verified: false`, `confidence: low`; never promoted to a `must` eval or the PRIMER.
 5. Formats: capability `id, enables, requires, how, skill?, examples, gotchas?`; glossary `term, kind, one_liner (<=140 chars), repos, skill?, core?`; fact body 2-10 lines incl. fix/command.
 6. `mv` handled files to `inbox/processed/`. Run `brain.py primer` and `brain.py lint`; fix errors.
 7. Keep the PRIMER small: one-line glossary/capability entries only; detail goes in facts or a topic skill.
