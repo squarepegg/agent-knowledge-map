@@ -36,3 +36,96 @@ mutants:
 - id: timeout-crash
   old: '    except subprocess.TimeoutExpired: return ""'
   new: '    except KeyError: return ""'
+- id: pf-cmd-none
+  old: 'if not cmd or not str(cmd).strip(): return "no command:'
+  new: 'if False: return "no command:'
+- id: pf-cmd-blank
+  old: 'if not cmd or not str(cmd).strip():'
+  new: 'if not cmd:'
+- id: pf-quoting-left-to-shell
+  old: 'except ValueError: return ""   # the shell'
+  new: 'except ValueError: return "bad"   # the shell'
+- id: pf-env-prefix
+  old: 'while words and re.match('
+  new: 'while False and re.match('
+- id: pf-only-assignments
+  old: 'if not words: return "no command after the VAR=value assignments"'
+  new: 'if not words: return ""'
+- id: pf-builtins
+  old: 'if w in BUILTINS or any('
+  new: 'if any('
+- id: pf-shell-chars
+  old: 'any(c in w for c in "$`(){}~*?")'
+  new: 'False'
+- id: pf-relative-to-cwd
+  old: 'os.path.join(cwd or os.getcwd(), w)'
+  new: 'w'
+- id: pf-executable-bit
+  old: ' and os.access(p, os.X_OK)'
+  new: ''
+- id: pf-path-from-env
+  old: 'shutil.which(w, path=(env or os.environ).get("PATH"))'
+  new: 'shutil.which(w)'
+- id: pf-found-means-ok
+  old: 'return "" if ok else f"command not found: {w}'
+  new: 'return "" if not ok else f"command not found: {w}'
+- id: pf-load-missing
+  old: 'except FileNotFoundError: return [], [f"questions file not found: {path}"]'
+  new: 'except FileNotFoundError: return [], []'
+- id: pf-load-bad-yaml
+  old: 'except (OSError, yaml.YAMLError) as e: return [], [f"cannot read {path}: {e}"]'
+  new: 'except (OSError, yaml.YAMLError) as e: return [], []'
+- id: pf-load-empty
+  old: 'return (items if items is not None else []), []'
+  new: 'return items, []'
+- id: pf-items-empty
+  old: 'if items is None or items == []: return ["no questions in the file"]'
+  new: 'if False: return ["no questions in the file"]'
+- id: pf-items-none
+  old: 'if items is None or items == []:'
+  new: 'if items == []:'
+- id: pf-items-list
+  old: 'if not isinstance(items, list): return ["questions must be'
+  new: 'if False: return ["questions must be'
+- id: pf-item-needs-q
+  old: 'it.get("id") and it.get("q")'
+  new: 'it.get("id")'
+- id: pf-item-needs-id
+  old: 'it.get("id") and it.get("q")'
+  new: 'it.get("q")'
+- id: pf-item-is-dict
+  old: 'isinstance(it, dict) and it.get("id")'
+  new: 'it.get("id")'
+- id: pf-dup-found
+  old: 'dup = sorted({i for i in ids if ids.count(i) > 1}, key=str)'
+  new: 'dup = []'
+- id: pf-dup-threshold
+  old: 'ids.count(i) > 1}'
+  new: 'ids.count(i) > 2}'
+- id: pf-dup-mixed-types
+  old: 'ids.count(i) > 1}, key=str)'
+  new: 'ids.count(i) > 1})'
+- id: pf-only-unknown
+  old: 'bad = [o for o in only if o not in ids]'
+  new: 'bad = []'
+- id: pf-only-lists-known
+  old: "; known: {', '.join(map(str, ids))}"
+  new: ''
+- id: pf-preflight-stops
+  old: 'if problems: sys.exit('
+  new: 'if False: sys.exit('
+- id: pf-preflight-says-nothing-ran
+  old: 'Setup incomplete; nothing has run yet:'
+  new: 'Setup incomplete:'
+- id: pf-preflight-lists-all
+  old: '"\n  - ".join(problems)'
+  new: '"\n  - ".join(problems[:1])'
+- id: pf-main-checks-command
+  old: '[p for p in [command_problem(os.environ.get("AGENTIC_CMD"))] if p]'
+  new: '[]'
+- id: pf-main-checks-items
+  old: '([] if problems else check_items(items, only))'
+  new: '[]'
+- id: pf-main-skips-items-when-unreadable
+  old: '([] if problems else check_items(items, only))'
+  new: '(check_items(items, only))'

@@ -216,6 +216,51 @@ class Init(unittest.TestCase):
         self.assertIn("capture_hook.py stop", json.dumps(s)); self.assertEqual(init_brain.wire_claude(d, h), [])                              # second run: no change
         h2 = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, h2); self.assertEqual(len(init_brain.wire_claude(d, h2)), 5)                    # fresh home works too
 
+    def wire_refused(self, settings_text, as_dir=False):
+        """Run wire_claude on a home whose settings.json is `settings_text`: it must refuse, say which file, and change nothing under ~/.claude."""
+        d = self.brain_copy(); h = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, h); os.makedirs(f"{h}/.claude"); sp = f"{h}/.claude/settings.json"
+        if as_dir: os.makedirs(sp)
+        else: open(sp, "w").write(settings_text)
+        with self.assertRaises(SystemExit) as cm: init_brain.wire_claude(d, h)
+        self.assertIn(sp, str(cm.exception)); self.assertIn("nothing was changed", str(cm.exception))
+        self.assertEqual(sorted(os.listdir(f"{h}/.claude")), ["settings.json"], "no CLAUDE.md, no skill links, no temp file")
+        if not as_dir: self.assertEqual(open(sp).read(), settings_text, "the user's file is untouched")
+
+    def test_wire_claude_refuses_a_settings_file_that_is_not_json(self):
+        for bad in ("{nope", "", '{"model": "x",}', "// comment\n{}"):
+            self.wire_refused(bad)
+
+    def test_wire_claude_refuses_a_settings_file_that_is_not_an_object(self):
+        self.wire_refused("[1, 2]"); self.wire_refused('"text"'); self.wire_refused("null")
+
+    def test_wire_claude_refuses_a_settings_path_it_cannot_read(self):
+        self.wire_refused("", as_dir=True)
+
+    def test_wire_claude_refuses_a_hooks_block_of_the_wrong_shape(self):
+        for bad in ({"hooks": []}, {"hooks": {"Stop": {}}}, {"hooks": {"Stop": ["x"]}}, {"hooks": {"Stop": [{"hooks": "x"}]}}, {"hooks": {"Stop": [{"hooks": {}}]}}, {"hooks": {"Stop": [{"hooks": ["x"]}]}}):
+            self.wire_refused(json.dumps(bad))
+
+    def test_wire_claude_accepts_an_entry_without_a_hooks_key_and_keeps_it(self):
+        d = self.brain_copy(); h = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, h); os.makedirs(f"{h}/.claude")
+        json.dump({"hooks": {"Stop": [{"matcher": "x"}]}}, open(f"{h}/.claude/settings.json", "w")); init_brain.wire_claude(d, h)
+        s = json.load(open(f"{h}/.claude/settings.json")); self.assertEqual(s["hooks"]["Stop"][0], {"matcher": "x"}); self.assertEqual(len(s["hooks"]["Stop"]), 2)
+
+    def test_wire_claude_writes_settings_atomically(self):
+        from unittest import mock
+        d = self.brain_copy(); h = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, h); os.makedirs(f"{h}/.claude"); sp = f"{h}/.claude/settings.json"
+        original = json.dumps({"model": "x"}); open(sp, "w").write(original)
+        with mock.patch("os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError): init_brain.wire_claude(d, h)
+        self.assertEqual(open(sp).read(), original, "a failed write leaves the old file whole")
+        self.assertFalse(os.path.exists(sp + ".tmp"), "and no temp file behind")
+        init_brain.wire_claude(d, h); self.assertEqual(os.listdir(f"{h}/.claude").count("settings.json.tmp"), 0)
+        self.assertTrue(open(sp).read().startswith('{\n  "model"'), "written as readable, indented JSON")
+
+    def test_cli_refuses_a_corrupt_settings_file_and_exits_nonzero(self):
+        d = self.brain_copy(); h = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, h); os.makedirs(f"{h}/.claude"); sp = f"{h}/.claude/settings.json"; open(sp, "w").write("{nope")
+        env = {**os.environ, "BRAIN_DIR": d, "HOME": h, "PYTHONUSERBASE": site.getuserbase()}
+        r = subprocess.run([sys.executable, f"{d}/scripts/brain.py", "init", "--no-examples", "--claude", "--home", h], env=env, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0); self.assertIn(sp, r.stderr); self.assertEqual(open(sp).read(), "{nope")
+
     def test_cli_end_to_end(self):
         d = self.brain_copy(); h = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, h); env = {**os.environ, "BRAIN_DIR": d, "HOME": h, "PYTHONUSERBASE": site.getuserbase()}   # HOME isolated: init must never touch the real one
         r = subprocess.run([sys.executable, f"{d}/scripts/brain.py", "init", "--org", "Zed", "--no-examples", "--claude", "--home", h], env=env, capture_output=True, text=True)

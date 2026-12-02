@@ -1,0 +1,47 @@
+target: scripts/hooks_check.py
+tests: [tests.test_hooks_check]
+mutants:
+- {id: top-level-object, old: 'if not isinstance(doc, dict): add(out, file, "error", "", "top level must be an object"); return out', new: 'if not isinstance(doc, dict): return out'}
+- {id: no-hooks-ok, old: 'if hooks is None: return out', new: 'if not hooks: return out'}
+- {id: hooks-object, old: 'if not isinstance(hooks, dict): add(out, file, "error", "hooks"', new: 'if False: add(out, file, "error", "hooks"'}
+- {id: event-case-level, old: 'add(out, file, "error", ev, f"event {ev!r} has the wrong case', new: 'add(out, file, "warn", ev, f"event {ev!r} has the wrong case'}
+- {id: event-case-fold, old: 'if ev.lower() in low:', new: 'if ev in low:'}
+- {id: unknown-event-level, old: 'add(out, file, "warn", ev, f"unknown event', new: 'add(out, file, "error", ev, f"unknown event'}
+- {id: event-list, old: 'if not isinstance(groups, list): add(out', new: 'if False: add(out'}
+- {id: entry-hooks-list, old: 'or not isinstance(g.get("hooks"), list): add(out', new: ': add(out'}
+- {id: matcher-string, old: 'if not isinstance(m, str): add(out, file, "error", w, "`matcher` must be a string")', new: 'if not isinstance(m, str): pass'}
+- {id: matcher-star, old: 'elif m != "*":', new: 'elif True:'}
+- {id: matcher-regex, old: 'except re.error as e: add(out, file, "error", w,', new: 'except re.error as e: add(out, file, "warn", w,'}
+- {id: hook-object, old: 'if not isinstance(h, dict): return add(out, file, "error", where, "hook must be an object")', new: 'if not isinstance(h, dict): return'}
+- {id: type-required, old: 'if not isinstance(t, str) or not t: add(out, file, "error", where, "hook needs a `type`")', new: 'if not isinstance(t, str) or not t: pass'}
+- {id: type-unknown-level, old: 'add(out, file, "warn", where, f"hook type {t!r}', new: 'add(out, file, "error", where, f"hook type {t!r}'}
+- {id: type-known, old: 'TYPES = ("command", "prompt", "agent")', new: 'TYPES = ("command",)'}
+- {id: timeout-positive, old: 'or v <= 0: add', new: 'or v < 0: add'}
+- {id: timeout-bool, old: 'if isinstance(v, bool) or not isinstance(v, (int, float))', new: 'if not isinstance(v, (int, float))'}
+- {id: timeout-number, old: 'or not isinstance(v, (int, float)) or v <= 0', new: 'or v <= 0'}
+- {id: command-required, old: 'if not isinstance(c, str) or not c.strip(): return add(out', new: 'if not isinstance(c, str): return add(out'}
+- {id: command-blank, old: 'if not isinstance(c, str) or not c.strip(): return add(out', new: 'if not c: return add(out'}
+- {id: command-only, old: 'if t == "command":', new: 'if True:'}
+- {id: script-exists, old: 'if p and not os.path.exists(p):', new: 'if p and os.path.exists(p):'}
+- {id: quoting-left-to-shell, old: 'except ValueError: return None   # the shell', new: 'except ValueError: return "/unparseable"   # the shell'}
+- {id: env-skipped, old: 'while words and ASSIGN.match(words[0]): words.pop(0)', new: 'pass'}
+- {id: first-four-words, old: 'for w in words[:4]:', new: 'for w in words[:5]:'}
+- {id: first-four-words-short, old: 'for w in words[:4]:', new: 'for w in words[:3]:'}
+- {id: variable-skipped, old: 'if "$" in w: return None', new: 'pass'}
+- {id: inline-code, old: 'if w == "-c": return None', new: 'pass'}
+- {id: tilde-expanded, old: 'w = w.replace("~", home, 1) if w.startswith("~/") else w', new: 'pass'}
+- {id: absolute-only, old: 'if w.startswith("/"): return w', new: 'if True: return w'}
+- {id: missing-file-error, old: 'except FileNotFoundError: add(out, path, "error", "", "file not found"); return out', new: 'except FileNotFoundError: return out'}
+- {id: bad-json-error, old: 'except ValueError as e: add(out, path, "error", "", f"not valid JSON: {e}"); return out', new: 'except ValueError as e: return out'}
+- {id: default-order-home-first, old: 'cands = [os.path.join(home, ".claude", "settings.json"), os.path.join(cwd, ".claude", "settings.json"),', new: 'cands = [os.path.join(cwd, ".claude", "settings.json"), os.path.join(home, ".claude", "settings.json"),'}
+- {id: default-plugin-hooks, old: ', os.path.join(cwd, "hooks", "hooks.json")]', new: ']'}
+- {id: default-local-settings, old: 'os.path.join(cwd, ".claude", "settings.local.json"),', new: ''}
+- {id: default-existing-only, old: 'return [p for p in cands if os.path.isfile(p)]', new: 'return cands'}
+- {id: usage-error, old: 'if any(f != "--json" for f in flags): return 2,', new: 'if False: return 2,'}
+- {id: exit-on-error, old: 'code = 1 if any(f["level"] == "error" for f in res) else 0', new: 'code = 1 if res else 0'}
+- {id: exit-ignores-error, old: 'code = 1 if any(f["level"] == "error" for f in res) else 0', new: 'code = 0'}
+- {id: json-flag, old: 'if "--json" in flags: return code, json.dumps(res, indent=1, sort_keys=True)', new: 'if False: return code, json.dumps(res, indent=1, sort_keys=True)'}
+- {id: json-sorted, old: 'json.dumps(res, indent=1, sort_keys=True)', new: 'json.dumps(res, indent=1)'}
+- {id: none-found-message, old: 'if not files and not named: return 0,', new: 'if False: return 0,'}
+- {id: ok-lines, old: 'lines += [f"ok    {p}" for p in files if p not in bad]', new: 'pass'}
+- {id: ok-only-clean, old: 'for p in files if p not in bad]', new: 'for p in files]'}
