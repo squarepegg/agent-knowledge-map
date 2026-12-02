@@ -1,0 +1,40 @@
+target: scripts/ratchet.py
+tests:
+- tests.test_ratchet
+mutants:
+- id: equal-is-regression
+  old: 'if measured.get(k, 0) < v]'
+  new: 'if measured.get(k, 0) <= v]'
+- id: missing-metric-not-zero
+  old: 'if measured.get(k, 0) < v]'
+  new: 'if measured.get(k, v) < v]'
+- id: merge-takes-smaller
+  old: 'k: max(measured.get(k, 0), baseline.get(k, 0))'
+  new: 'k: min(measured.get(k, 0), baseline.get(k, 0))'
+- id: update-lowers-silently
+  old: 'if bad and "--force" not in argv:'
+  new: 'if bad and "--force" in argv:'
+- id: force-still-merges
+  old: 'metrics = now["metrics"] if "--force" in argv else merged(now["metrics"], old)'
+  new: 'metrics = merged(now["metrics"], old)'
+- id: no-baseline-fails
+  old: 'if base is None: print(f"no baseline at {path}: nothing to ratchet"); return 0'
+  new: 'if base is None: print(f"no baseline at {path}: nothing to ratchet"); return 1'
+- id: check-never-fails
+  old: 'return 1 if bad else 0'
+  new: 'return 0'
+- id: must-counts-total
+  old: '"eval_must_passed": sum(r["pass"] for r in must)'
+  new: '"eval_must_passed": len(must)'
+- id: coverage-counts-total
+  old: '"eval_coverage_passed": sum(r["pass"] for r in cov)'
+  new: '"eval_coverage_passed": len(cov)'
+- id: recall1-counts-any-hit
+  old: 'sum(1 for r in ranks if r == 1)'
+  new: 'sum(1 for r in ranks if r is not None)'
+- id: recall5-counts-everything
+  old: 'r is not None and r <= 5)'
+  new: 'r is not None and r <= 6)'
+- id: baseline-arg-ignored
+  old: 'path = argv[argv.index("--baseline") + 1] if "--baseline" in argv else BASELINE'
+  new: 'path = BASELINE'

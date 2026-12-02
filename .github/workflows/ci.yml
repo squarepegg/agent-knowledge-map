@@ -1,5 +1,5 @@
 name: ci
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]   # dispatch: PRs opened by the maintain bot (GITHUB_TOKEN) do not trigger pull_request runs
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -20,6 +20,12 @@ jobs:
         run: BRAIN_DIR=$PWD python scripts/recall_eval.py
       - name: Inbox clustering gate
         run: BRAIN_DIR=$PWD python scripts/cluster_eval.py
+      - name: Score ratchet (never below the base branch's evals/baseline.json, and the committed baseline must be true)
+        run: |
+          base="$RUNNER_TEMP/base-baseline.json"; rm -f "$base"
+          git fetch -q --depth=1 origin "${{ github.base_ref || 'main' }}" && git show FETCH_HEAD:evals/baseline.json > "$base" 2>/dev/null || rm -f "$base"
+          BRAIN_DIR=$PWD python scripts/ratchet.py --check --baseline "$base"
+          BRAIN_DIR=$PWD python scripts/ratchet.py --check
   mutants-plan:
     runs-on: ubuntu-latest
     outputs:

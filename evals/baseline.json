@@ -1,0 +1,14 @@
+{
+ "metrics": {
+  "eval_coverage_passed": 0,
+  "eval_must_passed": 19,
+  "recall_at1_hits": 2,
+  "recall_at5_hits": 2
+ },
+ "totals": {
+  "eval_coverage": 0,
+  "eval_must": 19,
+  "recall": 2
+ },
+ "version": 1
+}
