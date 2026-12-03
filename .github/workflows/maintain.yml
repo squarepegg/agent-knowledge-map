@@ -91,7 +91,7 @@ jobs:
 
   propose:
     needs: maintain
-    if: ${{ always() && ((needs.maintain.outputs.fixable != '' && vars.MAINTAIN_PROPOSE == 'true') || inputs.propose) }}
+    if: ${{ always() && ((github.event_name == 'schedule' && needs.maintain.outputs.fixable != '' && vars.MAINTAIN_PROPOSE == 'true') || (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && (inputs.propose || (needs.maintain.outputs.fixable != '' && vars.MAINTAIN_PROPOSE == 'true')))) }}   # a manual run is owner-only: it spends the owner's token
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: { contents: write, pull-requests: write, issues: write, actions: write }
@@ -126,7 +126,10 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          claude_args: --max-turns 25 --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python3 scripts/*)"
+          # Least privilege: edits only inside the content paths (the Edit rule covers Write too), and only the read-only gate scripts may run. No git, no network, no other scripts.
+          claude_args: >-
+            --max-turns 25
+            --allowedTools "Read,Glob,Grep,Edit(facts/**),Edit(skills/**),Edit(workstreams/**),Edit(decisions/**),Edit(glossary.yaml),Edit(capabilities.yaml),Edit(status/proposal.md),Bash(python3 scripts/lint_facts.py:*),Bash(python3 scripts/eval_run.py:*),Bash(python3 scripts/recall_eval.py:*),Bash(python3 scripts/check_freshness.py:*),Bash(python3 scripts/build_primer.py:*),Bash(python3 scripts/ratchet.py --check:*)"
           prompt: |
             The nightly maintenance run of this repo failed. Failed steps that content can fix: ${{ needs.maintain.outputs.fixable || '(none; manual run - read status/maintenance.json and the failing commands in maintenance.yaml)' }}.
             Read status/maintenance.json (failed steps and the tail of their output) and maintenance.yaml (the command each step runs).
